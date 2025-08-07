@@ -1,0 +1,209 @@
+from telegram import Update, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes, ConversationHandler
+import uuid
+
+SELECT_LANGUAGE, CREATE_PROFILE_USERNAME, CREATE_PROFILE_PHOTO, LINK_LANGUAGE, HANDLE_RESPONSE = range(5)
+
+TOKEN = "7662985850:AAHUr3fidQPflT8mogmILZmP2hgqmUsTQTU"
+BOT_USERNAME = "Realmagicbox_bot"
+
+user_profiles = {}
+link_to_creator = {}
+link_user_lang = {}
+
+languages = {
+    "فارسی 🇮🇷": {
+        "proposal": "با من ازدواج می‌کنی؟ 💍❤️",
+        "yes": "بله",
+        "no": "خیر",
+        "reply": {
+            "بله": "عالیه! ما بهترین زندگی رو با هم خواهیم داشت. 🎉",
+            "خیر": "متاسفم، شاید در یک زندگی دیگر... 💔"
+        },
+        "ask_username": "لطفا آیدی یا نام کاربری خود را ارسال کن.",
+        "ask_photo": "لطفاً عکس پروفایل خود را ارسال کن.",
+        "link_message": "ممنون! پروفایلت ساخته شد.\nلینک اختصاصی تو: {link}\n\nاین لینک را با دیگران به اشتراک بگذار.",
+        "shared_message": "شما به یک لینک اشتراکی پاسخ می‌دهید. لطفاً زبان خود را انتخاب کنید 👇",
+        "marriage_request_msg": "{username} به شما درخواست ازدواج داده است. قبول می‌کنید؟",
+        "response_sent": "پیام شما ارسال شد!",
+        "please_select_language": "لطفاً زبان خود را انتخاب کنید 👇"
+    },
+    "English 🇬🇧": {
+        "proposal": "Will you marry me? 💍❤️",
+        "yes": "Yes",
+        "no": "No",
+        "reply": {
+            "Yes": "Fantastic! We'll have the best life together. 🎉",
+            "No": "I'm sorry, perhaps in another life... 💔"
+        },
+        "ask_username": "Please send your username or ID.",
+        "ask_photo": "Please send your profile photo.",
+        "link_message": "Thank you! Your profile is complete.\nYour unique link is: {link}\n\nShare this link with others.",
+        "shared_message": "You are responding to a shared link. Please select your language 👇",
+        "marriage_request_msg": "{username} has sent you a marriage proposal. Do you accept?",
+        "response_sent": "Your message has been sent!",
+        "please_select_language": "Please select your language 👇"
+    },
+    "Русский 🇷🇺": {
+        "proposal": "Ты выйдешь за меня замуж? 💍❤️",
+        "yes": "Да",
+        "no": "Нет",
+        "reply": {
+            "Да": "Фантастика! У нас будет лучшая жизнь вместе. 🎉",
+            "Нет": "Мне очень жаль, может быть, в другой жизни... 💔"
+        },
+        "ask_username": "Пожалуйста, отправьте ваше имя пользователя или ID.",
+        "ask_photo": "Пожалуйста, отправьте фото профиля.",
+        "link_message": "Спасибо! Ваш профиль готов.\nВаша уникальная ссылка: {link}\n\nПоделитесь этой ссылкой с другими.",
+        "shared_message": "Вы отвечаете на общую ссылку. Пожалуйста, выберите язык 👇",
+        "marriage_request_msg": "{username} сделал вам предложение. Вы принимаете?",
+        "response_sent": "Ваше сообщение отправлено!",
+        "please_select_language": "Пожалуйста, выберите язык 👇"
+    }
+}
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args
+    if args:
+        unique_id = args[0]
+        creator_id = link_to_creator.get(unique_id)
+        if creator_id:
+            context.user_data['creator_id'] = creator_id
+            keyboard = [[KeyboardButton(lang)] for lang in languages.keys()]
+            reply_markup = ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True)
+            await update.message.reply_text(languages["English 🇬🇧"]["please_select_language"], reply_markup=reply_markup)
+            context.user_data['link_id'] = unique_id
+            return LINK_LANGUAGE
+        else:
+            await update.message.reply_text("Invalid link. Please use /start to begin.", reply_markup=ReplyKeyboardRemove())
+            return ConversationHandler.END
+    else:
+        keyboard = [[KeyboardButton(lang)] for lang in languages.keys()]
+        reply_markup = ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True)
+        await update.message.reply_text("Please select your language 👇", reply_markup=reply_markup)
+        return SELECT_LANGUAGE
+
+async def select_language(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = update.message.text
+    if lang not in languages:
+        await update.message.reply_text("Please select a valid language.")
+        return SELECT_LANGUAGE
+
+    context.user_data['lang'] = lang
+    await update.message.reply_text(languages[lang]["ask_username"], reply_markup=ReplyKeyboardRemove())
+    return CREATE_PROFILE_USERNAME
+
+async def receive_profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    lang = context.user_data.get('lang', "English 🇬🇧")
+
+    if 'profile_step' not in context.user_data:
+        username_or_id = update.message.text
+        if not username_or_id or update.message.photo:
+            await update.message.reply_text(languages[lang]["ask_username"])
+            return CREATE_PROFILE_USERNAME
+        context.user_data['profile_step'] = 'got_username'
+        context.user_data['profile_username'] = username_or_id
+        await update.message.reply_text(languages[lang]["ask_photo"])
+        return CREATE_PROFILE_PHOTO
+
+    if update.message.photo:
+        photo = update.message.photo[-1].file_id
+        user_name = context.user_data.get('profile_username', update.message.from_user.username or update.message.from_user.first_name)
+
+        unique_link_id = str(uuid.uuid4())
+        link = f"https://t.me/{BOT_USERNAME}?start={unique_link_id}"
+
+        user_profiles[user_id] = {
+            'username': user_name,
+            'photo': photo,
+            'lang': lang,
+            'link': link
+        }
+        link_to_creator[unique_link_id] = user_id
+
+        msg = languages[lang]["link_message"].format(link=link)
+        await update.message.reply_text(msg, reply_markup=ReplyKeyboardRemove())
+
+        return ConversationHandler.END
+
+    else:
+        await update.message.reply_text(languages[lang]["ask_photo"])
+        return CREATE_PROFILE_PHOTO
+
+async def link_language_selection(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = update.message.text
+    if lang not in languages:
+        await update.message.reply_text("Please select a valid language.")
+        return LINK_LANGUAGE
+
+    context.user_data['lang'] = lang
+    link_id = context.user_data.get('link_id')
+    if not link_id:
+        await update.message.reply_text("Invalid session. Please use /start again.", reply_markup=ReplyKeyboardRemove())
+        return ConversationHandler.END
+
+    link_user_lang[link_id] = lang
+
+    creator_id = link_to_creator.get(link_id)
+    if not creator_id:
+        await update.message.reply_text("Invalid link. Please use /start again.", reply_markup=ReplyKeyboardRemove())
+        return ConversationHandler.END
+
+    creator_profile = user_profiles.get(creator_id)
+    if not creator_profile:
+        await update.message.reply_text("Creator profile not found.", reply_markup=ReplyKeyboardRemove())
+        return ConversationHandler.END
+
+    msg = languages[lang]["marriage_request_msg"].format(username=creator_profile['username'])
+    yes = languages[lang]["yes"]
+    no = languages[lang]["no"]
+    keyboard = [[KeyboardButton(yes), KeyboardButton(no)]]
+    reply_markup = ReplyKeyboardMarkup(keyboard, one_time_keyboard=True, resize_keyboard=True)
+
+    await update.message.reply_photo(photo=creator_profile['photo'], caption=msg, reply_markup=reply_markup)
+
+    return HANDLE_RESPONSE
+
+async def handle_response(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    creator_id = context.user_data.get('creator_id')
+
+    if not creator_id:
+        await update.message.reply_text("An error occurred. Please use /start again.", reply_markup=ReplyKeyboardRemove())
+        return ConversationHandler.END
+
+    response_text = update.message.text
+    responder_username = update.message.from_user.username or update.message.from_user.first_name
+
+    await context.bot.send_message(
+        chat_id=creator_id,
+        text=f"You received a new message from {responder_username}:\n\n{response_text}"
+    )
+
+    lang = user_profiles.get(creator_id, {}).get('lang', "English 🇬🇧")
+    await update.message.reply_text(languages[lang]["response_sent"], reply_markup=ReplyKeyboardRemove())
+    return ConversationHandler.END
+
+async def unknown(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Sorry, I didn't understand that command. Please use /start.", reply_markup=ReplyKeyboardRemove())
+    return ConversationHandler.END
+
+if __name__ == '__main__':
+    application = ApplicationBuilder().token(TOKEN).build()
+
+    conv_handler = ConversationHandler(
+        entry_points=[CommandHandler('start', start)],
+        states={
+            SELECT_LANGUAGE: [MessageHandler(filters.TEXT & ~filters.COMMAND, select_language)],
+            CREATE_PROFILE_USERNAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_profile)],
+            CREATE_PROFILE_PHOTO: [MessageHandler(filters.PHOTO, receive_profile)],
+            LINK_LANGUAGE: [MessageHandler(filters.TEXT & ~filters.COMMAND, link_language_selection)],
+            HANDLE_RESPONSE: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_response)],
+        },
+        fallbacks=[MessageHandler(filters.ALL, unknown)]
+    )
+
+    application.add_handler(conv_handler)
+
+    print("Bot is running...")
+    application.run_polling()
